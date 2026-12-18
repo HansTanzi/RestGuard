@@ -533,7 +533,11 @@ fn spawn_ticker(app: AppHandle) {
         {
             let cfg = app.state::<AppState>().config.lock().unwrap().clone();
             let away = cfg.idle().zip(idle).is_some_and(|(threshold, idle)| idle >= threshold);
-            away_lock::tick(&app, cfg.idle_lock() && snap.phase == Phase::Working, away);
+            let watch = cfg.idle_lock() && snap.phase == Phase::Working;
+            // Listening to a meeting without touching the computer looks like being away.
+            // Only check when a prompt is about to open or already showing
+            let meeting = watch && (away || away_lock::left_secs().is_some()) && bypass::in_meeting();
+            away_lock::tick(&app, watch && !meeting, away);
         }
         if snap.phase != Phase::Resting {
             locked = false;

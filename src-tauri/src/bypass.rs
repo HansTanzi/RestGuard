@@ -1,11 +1,14 @@
-//! Exempt apps: when a break is due and an app that shouldn't be interrupted (such as a meeting) is in the foreground or using the microphone, the forced break is held off
-//! until it's no longer in use. Only a built-in list for now; it could be made user-configurable later
+//! Exempt apps: when a break is due and an app that shouldn't be interrupted (such as a meeting) is in the foreground or in a meeting, the forced break is held off
+//! until it's no longer in use. Auto-lock when away shares the meeting check. Only a built-in list for now; it could be made user-configurable later
 
 struct App {
     /// Name shown in the tray
     name: &'static str,
     /// Windows process names, case-insensitive
     exe: &'static [&'static str],
+    /// Windows helper processes that only run during a meeting, so one is detected even without the microphone
+    #[cfg_attr(not(windows), allow(dead_code))]
+    meeting_exe: &'static [&'static str],
     /// Package family names of Microsoft Store (MSIX) versions, used to detect microphone use
     #[cfg_attr(not(windows), allow(dead_code))]
     package: &'static [&'static str],
@@ -17,6 +20,8 @@ const BUILTIN: &[App] = &[
     App {
         name: "Zoom",
         exe: &["Zoom.exe"],
+        // Zoom.exe itself stays in the background between meetings
+        meeting_exe: &["CptHost.exe"],
         package: &[],
         bundle_id: &["us.zoom.xos"],
     },
@@ -24,28 +29,37 @@ const BUILTIN: &[App] = &[
         name: "Microsoft Teams",
         // ms-teams.exe is the new Teams (installed as an MSIX package), Teams.exe is Teams classic
         exe: &["ms-teams.exe", "Teams.exe"],
+        meeting_exe: &[],
         package: &["MSTeams_8wekyb3d8bbwe"],
         bundle_id: &["com.microsoft.teams2", "com.microsoft.teams"],
     },
     App {
         name: "Webex",
         exe: &["CiscoCollabHost.exe", "webex.exe", "atmgr.exe"],
+        meeting_exe: &[],
         package: &[],
         bundle_id: &["Cisco-Systems.Spark"],
     },
     App {
         name: "腾讯会议",
         exe: &["wemeetapp.exe"],
+        meeting_exe: &[],
         package: &[],
         bundle_id: &["com.tencent.meeting"],
     },
 ];
 
-/// Returns the name of an app on the exemption list that is in the foreground or using the microphone
+/// Returns the name of an app on the exemption list that is in the foreground or in a meeting
 pub fn active_app() -> Option<String> {
     foreground_app()
-        .or_else(mic_app)
+        .or_else(meeting_app)
         .map(|app| app.name.to_string())
+}
+
+/// Whether a meeting is on. Being in the foreground doesn't count here: auto-lock when away uses this,
+/// and a meeting app's window left open shouldn't keep the screen from locking
+pub fn in_meeting() -> bool {
+    meeting_app().is_some()
 }
 
 fn foreground_app() -> Option<&'static App> {
@@ -120,28 +134,30 @@ fn foreground_id() -> Option<String> {
     None
 }
 
-/// Windows: an exempt app currently using the microphone.
+/// Windows: an exempt app in a meeting
+#[cfg(windows)]
+fn meeting_app() -> Option<&'static App> {
+    find_meeting(&win::mic_users(), &win::running_exes())
+}
+
+/// An exempt app that has its meeting helper running or is using the microphone.
 /// If an app crashes, the system record may stay marked as in use, so its process must also still be running
 #[cfg(windows)]
-fn mic_app() -> Option<&'static App> {
-    let users = win::mic_users();
-    if users.is_empty() {
-        return None;
-    }
-    let running = win::running_exes();
+fn find_meeting(mic_users: &[String], running: &[String]) -> Option<&'static App> {
     BUILTIN.iter().find(|app| {
-        users
-            .iter()
-            .any(|id| contains(app.exe, id) || contains(app.package, id))
-            && running.iter().any(|exe| contains(app.exe, exe))
+        running.iter().any(|exe| contains(app.meeting_exe, exe))
+            || mic_users
+                .iter()
+                .any(|id| contains(app.exe, id) || contains(app.package, id))
+                && running.iter().any(|exe| contains(app.exe, exe))
     })
 }
 
-/// macOS: an exempt app currently using the microphone.
+/// macOS: an exempt app in a meeting, meaning it's currently using the microphone.
 /// macOS 14.2+ reports which process is recording; older versions only say the microphone is in use,
 /// so then any running exempt app is assumed to be the one using it
 #[cfg(target_os = "macos")]
-fn mic_app() -> Option<&'static App> {
+fn meeting_app() -> Option<&'static App> {
     match mac::mic_users() {
         Some(users) => BUILTIN.iter().find(|app| {
             users
@@ -153,9 +169,9 @@ fn mic_app() -> Option<&'static App> {
     }
 }
 
-/// Detecting microphone use isn't supported on other platforms yet
+/// Detecting meetings isn't supported on other platforms yet
 #[cfg(not(any(windows, target_os = "macos")))]
-fn mic_app() -> Option<&'static App> {
+fn meeting_app() -> Option<&'static App> {
     None
 }
 
@@ -513,6 +529,21 @@ mod win {
             let me = std::env::current_exe().unwrap();
             let me = me.file_name().unwrap().to_str().unwrap();
             assert!(running_exes().iter().any(|exe| exe.eq_ignore_ascii_case(me)));
+        }
+
+        #[test]
+        fn finds_meetings() {
+            let find = |mic: &[&str], running: &[&str]| {
+                let owned = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+                crate::bypass::find_meeting(&owned(mic), &owned(running)).map(|app| app.name)
+            };
+            assert_eq!(find(&[], &["Zoom.exe"]), None, "In the background, no meeting");
+            assert_eq!(find(&[], &["Zoom.exe", "cpthost.exe"]), Some("Zoom"), "Listening only");
+            assert_eq!(find(&["Zoom.exe"], &["Zoom.exe"]), Some("Zoom"));
+            assert_eq!(find(&["Zoom.exe"], &[]), None, "Stale microphone record");
+            assert_eq!(find(&["MSTeams_8wekyb3d8bbwe"], &["ms-teams.exe"]), Some("Microsoft Teams"));
+            // Depends on the machine; printed for manual checking during and after a meeting
+            println!("in meeting: {}", crate::bypass::in_meeting());
         }
 
         #[test]

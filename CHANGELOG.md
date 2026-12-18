@@ -20,6 +20,8 @@ Downloads for every version are on the [Releases](https://github.com/HansTanzi/R
 ### Fixed
 
 - A break that started while the displays were asleep (such as a lunch break after locking the screen) could get stuck on "Break over" for good: the overlay failed to open and was never tried again, so "Back to work" couldn't be clicked and no more breaks came. The overlay now opens once the displays wake up
+- Auto-lock when away no longer prompts or locks the screen while a meeting app is using the microphone or, on Windows, during any Zoom meeting
+- Windows: a Zoom meeting in the background now holds off breaks even when you haven't joined with the microphone
 
 ## [0.1.22] - 2026-11-11
 

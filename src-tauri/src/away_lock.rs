@@ -1,6 +1,6 @@
 //! Auto-lock when away: once the user counts as away while working (no input for the idle threshold), a prompt opens
 //! on every display, and the screen locks unless one of them is clicked within PROMPT_TIME. Breaks have their own
-//! auto-lock (see the ticker in lib.rs); this one only runs while working.
+//! auto-lock (see the ticker in lib.rs); this one only runs while working. Nothing is shown while the screen is locked.
 //! The prompt loads the frontend /lock-prompt route (src/routes/lock-prompt/+page.svelte).
 
 use crate::{lock, overlay, timer::ceil_secs};
@@ -40,42 +40,82 @@ pub fn is_prompt(label: &str) -> bool {
     label.starts_with(PREFIX)
 }
 
+/// What the ticker has to do this round
+#[derive(Debug, PartialEq)]
+enum Action {
+    Nothing,
+    Open,
+    /// Update the countdown to this much time left
+    Count(Duration),
+    /// Close the prompt without locking
+    Close,
+    /// Close the prompt and lock the screen
+    Lock,
+}
+
+impl State {
+    /// Whether the next step depends on the screen being locked
+    fn needs_locked(&self, watch: bool, away: bool) -> bool {
+        self.deadline.is_some() || (watch && away && self.armed)
+    }
+
+    fn step(&mut self, watch: bool, away: bool, locked: bool, now: Instant) -> Action {
+        if !away {
+            self.armed = true;
+        }
+        match self.deadline {
+            // Turned off, a break started, or the screen got locked some other way meanwhile: drop the prompt without
+            // locking. Left open behind the lock screen, it would greet the user after unlocking and lock again
+            Some(_) if !watch || locked => {
+                self.deadline = None;
+                Action::Close
+            }
+            // Only a click counts: input without one (say, a bumped mouse) still locks
+            Some(deadline) => {
+                let left = deadline.saturating_duration_since(now);
+                if left.is_zero() {
+                    self.deadline = None;
+                    Action::Lock
+                } else {
+                    Action::Count(left)
+                }
+            }
+            None if watch && away && self.armed => {
+                // Also when already locked: the prompt then shouldn't pop up right after unlocking either
+                self.armed = false;
+                if locked {
+                    return Action::Nothing;
+                }
+                self.deadline = Some(now + PROMPT_TIME);
+                Action::Open
+            }
+            None => Action::Nothing,
+        }
+    }
+}
+
 /// Called by the ticker every round. `watch`: auto-lock when away is on and the user is working;
 /// `away`: no input for the idle threshold
 pub fn tick(app: &AppHandle, watch: bool, away: bool) {
-    let mut state = STATE.lock().unwrap();
-    if !away {
-        state.armed = true;
-    }
-    match state.deadline {
-        // Turned off, or a break started meanwhile: drop the prompt without locking
-        Some(_) if !watch => {
-            state.deadline = None;
-            drop(state);
-            close_all(app);
-        }
-        // Only a click counts: input without one (say, a bumped mouse) still locks
-        Some(deadline) => {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                state.deadline = None;
-                drop(state);
-                close_all(app);
-                thread::spawn(lock::lock_screen);
-            } else {
-                drop(state);
-                let _ = app.emit(LEFT_EVENT, ceil_secs(left));
-            }
-        }
-        None if watch && away && state.armed => {
-            state.armed = false;
-            state.deadline = Some(Instant::now() + PROMPT_TIME);
-            drop(state);
+    // Only query when it matters, and without holding STATE: on Linux this spawns an external process
+    let needs_locked = STATE.lock().unwrap().needs_locked(watch, away);
+    let locked = needs_locked && lock::is_locked();
+    let action = STATE.lock().unwrap().step(watch, away, locked, Instant::now());
+    match action {
+        Action::Nothing => {}
+        Action::Open => {
             let app = app.clone();
             // See overlay::open_all: windows can't be created on an event callback thread, and opening shouldn't hold up the ticker
             thread::spawn(move || open_all(&app));
         }
-        None => {}
+        Action::Count(left) => {
+            let _ = app.emit(LEFT_EVENT, ceil_secs(left));
+        }
+        Action::Close => close_all(app),
+        Action::Lock => {
+            close_all(app);
+            thread::spawn(lock::lock_screen);
+        }
     }
 }
 
@@ -176,5 +216,74 @@ fn close_all(app: &AppHandle) {
             // destroy doesn't fire CloseRequested, which would count as cancelling
             let _ = window.destroy();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEC: Duration = Duration::from_secs(1);
+
+    fn armed() -> State {
+        State {
+            deadline: None,
+            armed: true,
+        }
+    }
+
+    /// A state whose prompt opened at `now`
+    fn prompting(now: Instant) -> State {
+        let mut state = armed();
+        assert_eq!(state.step(true, true, false, now), Action::Open);
+        state
+    }
+
+    #[test]
+    fn locks_when_time_runs_out() {
+        let now = Instant::now();
+        let mut state = prompting(now);
+        assert_eq!(state.step(true, true, false, now + SEC), Action::Count(PROMPT_TIME - SEC));
+        assert_eq!(state.step(true, false, false, now + SEC * 2), Action::Count(PROMPT_TIME - SEC * 2), "Input alone doesn't cancel");
+        assert_eq!(state.step(true, true, false, now + PROMPT_TIME), Action::Lock);
+    }
+
+    #[test]
+    fn prompts_once_per_stretch_away() {
+        let now = Instant::now();
+        let mut state = prompting(now);
+        state.deadline = None;
+        assert_eq!(state.step(true, true, false, now + SEC), Action::Nothing);
+        assert_eq!(state.step(true, false, false, now + SEC * 2), Action::Nothing);
+        assert_eq!(state.step(true, true, false, now + SEC * 3), Action::Open);
+    }
+
+    #[test]
+    fn closes_without_locking_when_no_longer_watching() {
+        let now = Instant::now();
+        let mut state = prompting(now);
+        assert_eq!(state.step(false, true, false, now + SEC), Action::Close);
+        assert_eq!(state.step(true, true, false, now + PROMPT_TIME), Action::Nothing);
+    }
+
+    #[test]
+    fn closes_without_locking_again_once_locked() {
+        let now = Instant::now();
+        let mut state = prompting(now);
+        // Even when the time has run out, such as after waking from sleep
+        assert_eq!(state.step(true, true, true, now + PROMPT_TIME), Action::Close);
+        assert_eq!(state.step(true, true, true, now + PROMPT_TIME + SEC), Action::Nothing);
+    }
+
+    #[test]
+    fn stays_away_while_locked_and_right_after() {
+        let now = Instant::now();
+        let mut state = armed();
+        assert!(state.needs_locked(true, true));
+        assert_eq!(state.step(true, true, true, now), Action::Nothing);
+        assert!(!state.needs_locked(true, true), "No more queries during this stretch away");
+        assert_eq!(state.step(true, true, false, now + SEC), Action::Nothing, "Just unlocked, no input seen yet");
+        assert_eq!(state.step(true, false, false, now + SEC * 2), Action::Nothing);
+        assert_eq!(state.step(true, true, false, now + SEC * 3), Action::Open);
     }
 }

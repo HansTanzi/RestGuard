@@ -137,16 +137,20 @@ fn foreground_id() -> Option<String> {
 /// Windows: an exempt app in a meeting
 #[cfg(windows)]
 fn meeting_app() -> Option<&'static App> {
-    find_meeting(&win::mic_users(), &win::running_exes())
+    let processes = win::processes();
+    let mut users = win::mic_users();
+    users.extend(win::audio_users(&processes));
+    let running: Vec<String> = processes.into_iter().map(|(_, exe)| exe).collect();
+    find_meeting(&users, &running)
 }
 
-/// An exempt app that has its meeting helper running or is using the microphone.
+/// An exempt app that has its meeting helper running or is recording or playing audio (`audio_users`).
 /// If an app crashes, the system record may stay marked as in use, so its process must also still be running
 #[cfg(windows)]
-fn find_meeting(mic_users: &[String], running: &[String]) -> Option<&'static App> {
+fn find_meeting(audio_users: &[String], running: &[String]) -> Option<&'static App> {
     BUILTIN.iter().find(|app| {
         running.iter().any(|exe| contains(app.meeting_exe, exe))
-            || mic_users
+            || audio_users
                 .iter()
                 .any(|id| contains(app.exe, id) || contains(app.package, id))
                 && running.iter().any(|exe| contains(app.exe, exe))
@@ -368,10 +372,15 @@ mod mac {
 #[cfg(windows)]
 mod win {
     use windows::{
-        core::{w, PCWSTR, PWSTR},
+        core::{w, Interface, PCWSTR, PWSTR},
         Win32::{
             Foundation::{CloseHandle, ERROR_SUCCESS},
+            Media::Audio::{
+                eAll, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+                MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+            },
             System::{
+                Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
                 Diagnostics::ToolHelp::{
                     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
                     TH32CS_SNAPPROCESS,
@@ -415,8 +424,62 @@ mod win {
         users
     }
 
+    /// Executable names of the processes with an open audio stream, recording or playing. Covers listening to a meeting,
+    /// and apps using the microphone that are missing from the consent store. A stream that is open but silent counts too,
+    /// so pauses in a conversation don't matter
+    pub fn audio_users(processes: &[(u32, String)]) -> Vec<String> {
+        let pids = unsafe {
+            // Fails if the thread already uses another mode; COM works then too, but must not be uninitialized
+            let initialized = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            let pids = audio_pids().unwrap_or_default();
+            if initialized {
+                CoUninitialize();
+            }
+            pids
+        };
+        processes
+            .iter()
+            .filter(|(pid, _)| pids.contains(pid))
+            .map(|(_, exe)| exe.clone())
+            .collect()
+    }
+
+    /// Process ids of the active audio sessions on all devices, inputs and outputs. A device or session that can't be
+    /// read (say, just unplugged) is skipped
+    unsafe fn audio_pids() -> windows::core::Result<Vec<u32>> {
+        let mut pids = Vec::new();
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let devices = enumerator.EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE)?;
+        for i in 0..devices.GetCount()? {
+            let sessions = devices
+                .Item(i)
+                .and_then(|device| device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+                .and_then(|manager| manager.GetSessionEnumerator());
+            let Ok(sessions) = sessions else {
+                continue;
+            };
+            for j in 0..sessions.GetCount().unwrap_or(0) {
+                let Ok(session) = sessions.GetSession(j) else {
+                    continue;
+                };
+                if session.GetState() != Ok(AudioSessionStateActive) {
+                    continue;
+                }
+                if let Ok(pid) = session.cast::<IAudioSessionControl2>().and_then(|s| s.GetProcessId()) {
+                    pids.push(pid);
+                }
+            }
+        }
+        Ok(pids)
+    }
+
     /// Executable names of all running processes
     pub fn running_exes() -> Vec<String> {
+        processes().into_iter().map(|(_, exe)| exe).collect()
+    }
+
+    /// Ids and executable names of all running processes
+    pub fn processes() -> Vec<(u32, String)> {
         let mut exes = Vec::new();
         unsafe {
             let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
@@ -428,7 +491,7 @@ mod win {
             };
             let mut ok = Process32FirstW(snapshot, &mut entry).is_ok();
             while ok {
-                exes.push(utf16(&entry.szExeFile));
+                exes.push((entry.th32ProcessID, utf16(&entry.szExeFile)));
                 ok = Process32NextW(snapshot, &mut entry).is_ok();
             }
             let _ = CloseHandle(snapshot);
@@ -550,6 +613,12 @@ mod win {
         fn reads_consent_store() {
             // Only needs to read without crashing; printed for manual checking during a meeting
             println!("mic users: {:?}", mic_users());
+        }
+
+        #[test]
+        fn reads_audio_sessions() {
+            // Only needs to read without crashing; printed for manual checking during a meeting
+            println!("audio users: {:?}", audio_users(&processes()));
         }
     }
 }

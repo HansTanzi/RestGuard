@@ -96,7 +96,11 @@ mod imp {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 mod imp {
-    use std::process::Command;
+    use std::{
+        process::Command,
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
 
     /// systemd-logind asks the desktop's locker to lock; xdg-screensaver covers desktops without logind
     const COMMANDS: &[&[&str]] = &[&["loginctl", "lock-session"], &["xdg-screensaver", "lock"]];
@@ -112,8 +116,25 @@ mod imp {
         Err("neither loginctl nor xdg-screensaver could lock the session".into())
     }
 
-    /// systemd-logind's hint, which the desktop's locker sets (GNOME and KDE Plasma do)
+    /// Each query spawns a loginctl process and the ticker asks every round while the prompt is showing,
+    /// so the result is cached briefly
     pub fn is_locked() -> Option<bool> {
+        const CACHE_FOR: Duration = Duration::from_secs(2);
+        static CACHE: Mutex<Option<(Instant, Option<bool>)>> = Mutex::new(None);
+
+        let mut cache = CACHE.lock().unwrap();
+        if let Some((at, locked)) = *cache {
+            if at.elapsed() < CACHE_FOR {
+                return locked;
+            }
+        }
+        let locked = query_locked();
+        *cache = Some((Instant::now(), locked));
+        locked
+    }
+
+    /// systemd-logind's hint, which the desktop's locker sets (GNOME and KDE Plasma do)
+    fn query_locked() -> Option<bool> {
         let session = std::env::var("XDG_SESSION_ID").ok()?;
         let out = Command::new("loginctl")
             .args(["show-session", &session, "--property=LockedHint", "--value"])

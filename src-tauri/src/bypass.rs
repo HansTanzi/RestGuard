@@ -1,11 +1,14 @@
-//! Exempt apps: when a break is due and an app that shouldn't be interrupted (such as a meeting) is in the foreground or using the microphone, the forced break is held off
-//! until it's no longer in use. Only a built-in list for now; it could be made user-configurable later
+//! Exempt apps: when a break is due and an app that shouldn't be interrupted (such as a meeting) is in the foreground or in a meeting, the forced break is held off
+//! until it's no longer in use. Auto-lock when away shares the meeting check. Only a built-in list for now; it could be made user-configurable later
 
 struct App {
     /// Name shown in the tray
     name: &'static str,
     /// Windows process names, case-insensitive
     exe: &'static [&'static str],
+    /// Windows helper processes that only run during a meeting, so one is detected even without the microphone
+    #[cfg_attr(not(windows), allow(dead_code))]
+    meeting_exe: &'static [&'static str],
     /// Package family names of Microsoft Store (MSIX) versions, used to detect microphone use
     #[cfg_attr(not(windows), allow(dead_code))]
     package: &'static [&'static str],
@@ -17,6 +20,8 @@ const BUILTIN: &[App] = &[
     App {
         name: "Zoom",
         exe: &["Zoom.exe"],
+        // Zoom.exe itself stays in the background between meetings
+        meeting_exe: &["CptHost.exe"],
         package: &[],
         bundle_id: &["us.zoom.xos"],
     },
@@ -24,28 +29,37 @@ const BUILTIN: &[App] = &[
         name: "Microsoft Teams",
         // ms-teams.exe is the new Teams (installed as an MSIX package), Teams.exe is Teams classic
         exe: &["ms-teams.exe", "Teams.exe"],
+        meeting_exe: &[],
         package: &["MSTeams_8wekyb3d8bbwe"],
         bundle_id: &["com.microsoft.teams2", "com.microsoft.teams"],
     },
     App {
         name: "Webex",
         exe: &["CiscoCollabHost.exe", "webex.exe", "atmgr.exe"],
+        meeting_exe: &[],
         package: &[],
         bundle_id: &["Cisco-Systems.Spark"],
     },
     App {
         name: "腾讯会议",
         exe: &["wemeetapp.exe"],
+        meeting_exe: &[],
         package: &[],
         bundle_id: &["com.tencent.meeting"],
     },
 ];
 
-/// Returns the name of an app on the exemption list that is in the foreground or using the microphone
+/// Returns the name of an app on the exemption list that is in the foreground or in a meeting
 pub fn active_app() -> Option<String> {
     foreground_app()
-        .or_else(mic_app)
+        .or_else(meeting_app)
         .map(|app| app.name.to_string())
+}
+
+/// Whether a meeting is on. Being in the foreground doesn't count here: auto-lock when away uses this,
+/// and a meeting app's window left open shouldn't keep the screen from locking
+pub fn in_meeting() -> bool {
+    meeting_app().is_some()
 }
 
 fn foreground_app() -> Option<&'static App> {
@@ -120,28 +134,34 @@ fn foreground_id() -> Option<String> {
     None
 }
 
-/// Windows: an exempt app currently using the microphone.
+/// Windows: an exempt app in a meeting
+#[cfg(windows)]
+fn meeting_app() -> Option<&'static App> {
+    let processes = win::processes();
+    let mut users = win::mic_users();
+    users.extend(win::audio_users(&processes));
+    let running: Vec<String> = processes.into_iter().map(|(_, exe)| exe).collect();
+    find_meeting(&users, &running)
+}
+
+/// An exempt app that has its meeting helper running or is recording or playing audio (`audio_users`).
 /// If an app crashes, the system record may stay marked as in use, so its process must also still be running
 #[cfg(windows)]
-fn mic_app() -> Option<&'static App> {
-    let users = win::mic_users();
-    if users.is_empty() {
-        return None;
-    }
-    let running = win::running_exes();
+fn find_meeting(audio_users: &[String], running: &[String]) -> Option<&'static App> {
     BUILTIN.iter().find(|app| {
-        users
-            .iter()
-            .any(|id| contains(app.exe, id) || contains(app.package, id))
-            && running.iter().any(|exe| contains(app.exe, exe))
+        running.iter().any(|exe| contains(app.meeting_exe, exe))
+            || audio_users
+                .iter()
+                .any(|id| contains(app.exe, id) || contains(app.package, id))
+                && running.iter().any(|exe| contains(app.exe, exe))
     })
 }
 
-/// macOS: an exempt app currently using the microphone.
+/// macOS: an exempt app in a meeting, meaning it's currently using the microphone.
 /// macOS 14.2+ reports which process is recording; older versions only say the microphone is in use,
 /// so then any running exempt app is assumed to be the one using it
 #[cfg(target_os = "macos")]
-fn mic_app() -> Option<&'static App> {
+fn meeting_app() -> Option<&'static App> {
     match mac::mic_users() {
         Some(users) => BUILTIN.iter().find(|app| {
             users
@@ -153,9 +173,9 @@ fn mic_app() -> Option<&'static App> {
     }
 }
 
-/// Detecting microphone use isn't supported on other platforms yet
+/// Detecting meetings isn't supported on other platforms yet
 #[cfg(not(any(windows, target_os = "macos")))]
-fn mic_app() -> Option<&'static App> {
+fn meeting_app() -> Option<&'static App> {
     None
 }
 
@@ -352,10 +372,15 @@ mod mac {
 #[cfg(windows)]
 mod win {
     use windows::{
-        core::{w, PCWSTR, PWSTR},
+        core::{w, Interface, PCWSTR, PWSTR},
         Win32::{
             Foundation::{CloseHandle, ERROR_SUCCESS},
+            Media::Audio::{
+                eAll, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
+                MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
+            },
             System::{
+                Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
                 Diagnostics::ToolHelp::{
                     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
                     TH32CS_SNAPPROCESS,
@@ -399,8 +424,62 @@ mod win {
         users
     }
 
+    /// Executable names of the processes with an open audio stream, recording or playing. Covers listening to a meeting,
+    /// and apps using the microphone that are missing from the consent store. A stream that is open but silent counts too,
+    /// so pauses in a conversation don't matter
+    pub fn audio_users(processes: &[(u32, String)]) -> Vec<String> {
+        let pids = unsafe {
+            // Fails if the thread already uses another mode; COM works then too, but must not be uninitialized
+            let initialized = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+            let pids = audio_pids().unwrap_or_default();
+            if initialized {
+                CoUninitialize();
+            }
+            pids
+        };
+        processes
+            .iter()
+            .filter(|(pid, _)| pids.contains(pid))
+            .map(|(_, exe)| exe.clone())
+            .collect()
+    }
+
+    /// Process ids of the active audio sessions on all devices, inputs and outputs. A device or session that can't be
+    /// read (say, just unplugged) is skipped
+    unsafe fn audio_pids() -> windows::core::Result<Vec<u32>> {
+        let mut pids = Vec::new();
+        let enumerator: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let devices = enumerator.EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE)?;
+        for i in 0..devices.GetCount()? {
+            let sessions = devices
+                .Item(i)
+                .and_then(|device| device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None))
+                .and_then(|manager| manager.GetSessionEnumerator());
+            let Ok(sessions) = sessions else {
+                continue;
+            };
+            for j in 0..sessions.GetCount().unwrap_or(0) {
+                let Ok(session) = sessions.GetSession(j) else {
+                    continue;
+                };
+                if session.GetState() != Ok(AudioSessionStateActive) {
+                    continue;
+                }
+                if let Ok(pid) = session.cast::<IAudioSessionControl2>().and_then(|s| s.GetProcessId()) {
+                    pids.push(pid);
+                }
+            }
+        }
+        Ok(pids)
+    }
+
     /// Executable names of all running processes
     pub fn running_exes() -> Vec<String> {
+        processes().into_iter().map(|(_, exe)| exe).collect()
+    }
+
+    /// Ids and executable names of all running processes
+    pub fn processes() -> Vec<(u32, String)> {
         let mut exes = Vec::new();
         unsafe {
             let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
@@ -412,7 +491,7 @@ mod win {
             };
             let mut ok = Process32FirstW(snapshot, &mut entry).is_ok();
             while ok {
-                exes.push(utf16(&entry.szExeFile));
+                exes.push((entry.th32ProcessID, utf16(&entry.szExeFile)));
                 ok = Process32NextW(snapshot, &mut entry).is_ok();
             }
             let _ = CloseHandle(snapshot);
@@ -516,9 +595,30 @@ mod win {
         }
 
         #[test]
+        fn finds_meetings() {
+            let find = |mic: &[&str], running: &[&str]| {
+                let owned = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+                crate::bypass::find_meeting(&owned(mic), &owned(running)).map(|app| app.name)
+            };
+            assert_eq!(find(&[], &["Zoom.exe"]), None, "In the background, no meeting");
+            assert_eq!(find(&[], &["Zoom.exe", "cpthost.exe"]), Some("Zoom"), "Listening only");
+            assert_eq!(find(&["Zoom.exe"], &["Zoom.exe"]), Some("Zoom"));
+            assert_eq!(find(&["Zoom.exe"], &[]), None, "Stale microphone record");
+            assert_eq!(find(&["MSTeams_8wekyb3d8bbwe"], &["ms-teams.exe"]), Some("Microsoft Teams"));
+            // Depends on the machine; printed for manual checking during and after a meeting
+            println!("in meeting: {}", crate::bypass::in_meeting());
+        }
+
+        #[test]
         fn reads_consent_store() {
             // Only needs to read without crashing; printed for manual checking during a meeting
             println!("mic users: {:?}", mic_users());
+        }
+
+        #[test]
+        fn reads_audio_sessions() {
+            // Only needs to read without crashing; printed for manual checking during a meeting
+            println!("audio users: {:?}", audio_users(&processes()));
         }
     }
 }

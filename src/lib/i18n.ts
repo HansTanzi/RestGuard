@@ -274,6 +274,9 @@ export interface SettingsStrings {
   idleMinutes: string;
   minutesHint: string;
   idleHint: string;
+  // Checkbox under the idle threshold; the seconds match PROMPT_TIME in src-tauri/src/away_lock.rs
+  idleLock: string;
+  idleLockHint: string;
   fixedBreaks: string;
   fixedBreakNames: Record<BuiltinFixedBreak, string>;
   // Accessible label for the name input of a custom fixed break
@@ -355,6 +358,8 @@ const settings: Record<UiLang, SettingsStrings> = {
     idleMinutes: "离开判定（分钟）",
     minutesHint: "可以写小数，例如 0.5 表示 30 秒",
     idleHint: "超过这么久没有操作算离开电脑，离开期间不计工作时间；离开满一次休息时长就当已休息过。0 表示关闭",
+    idleLock: "自动锁屏",
+    idleLockHint: "判定为离开后，每个屏幕上都会弹出提示，30 秒内没有点击就自动锁屏。离开判定为 0 时不可用",
     fixedBreaks: "固定休息",
     fixedBreakNames: { work_end: "下班", lunch: "午休", sleep: "睡觉" },
     fixedBreakName: "名称",
@@ -429,9 +434,11 @@ const settings: Record<UiLang, SettingsStrings> = {
     restMinutes: "Break duration (minutes)",
     postponeMinutes: "Postpone length (minutes)",
     maxPostpones: "Max postpones",
-    idleMinutes: "Away after (minutes)",
+    idleMinutes: "Idle threshold (minutes)",
     minutesHint: "Fractions are allowed, e.g. 0.5 = 30 seconds",
     idleHint: "No input for this long counts as away: that time isn't counted as work, and being away for a full break counts as a break. 0 = off",
+    idleLock: "Auto-lock",
+    idleLockHint: "Once you count as away, a prompt shows on every screen, and the screen locks unless it's clicked within 30 seconds. Unavailable when the idle threshold is 0",
     fixedBreaks: "Fixed breaks",
     fixedBreakNames: { work_end: "End of day", lunch: "Lunch", sleep: "Sleep" },
     fixedBreakName: "Name",
@@ -509,6 +516,8 @@ const settings: Record<UiLang, SettingsStrings> = {
     idleMinutes: "दूर मानें (मिनट बाद)",
     minutesHint: "दशमलव भी चलेगा, जैसे 0.5 = 30 सेकंड",
     idleHint: "इतनी देर कोई इनपुट न हो तो आपको दूर माना जाएगा: वह समय काम नहीं गिना जाएगा, और पूरे ब्रेक जितनी देर दूर रहना ब्रेक माना जाएगा। 0 = बंद",
+    idleLock: "अपने आप लॉक करें",
+    idleLockHint: "दूर माने जाने पर हर स्क्रीन पर एक सूचना दिखती है, और 30 सेकंड में क्लिक न करने पर स्क्रीन लॉक हो जाती है। मान 0 होने पर उपलब्ध नहीं",
     fixedBreaks: "तय ब्रेक",
     fixedBreakNames: { work_end: "दिन का अंत", lunch: "लंच", sleep: "सोना" },
     fixedBreakName: "नाम",
@@ -583,9 +592,11 @@ const settings: Record<UiLang, SettingsStrings> = {
     restMinutes: "Duración del descanso (minutos)",
     postponeMinutes: "Duración del aplazamiento (minutos)",
     maxPostpones: "Aplazamientos máximos",
-    idleMinutes: "Ausente tras (minutos)",
+    idleMinutes: "Umbral de inactividad (minutos)",
     minutesHint: "Se admiten decimales, p. ej. 0.5 = 30 segundos",
     idleHint: "Sin actividad durante este tiempo cuentas como ausente: no cuenta como trabajo, y ausentarte lo que dura un descanso cuenta como descanso. 0 = desactivado",
+    idleLock: "Bloqueo automático",
+    idleLockHint: "Cuando cuentas como ausente aparece un aviso en cada pantalla, y se bloquea si no se pulsa en 30 segundos. No disponible si el umbral es 0",
     fixedBreaks: "Pausas fijas",
     fixedBreakNames: { work_end: "Fin de la jornada", lunch: "Comida", sleep: "Dormir" },
     fixedBreakName: "Nombre",
@@ -660,9 +671,11 @@ const settings: Record<UiLang, SettingsStrings> = {
     restMinutes: "مدة الاستراحة (بالدقائق)",
     postponeMinutes: "مدة التأجيل (بالدقائق)",
     maxPostpones: "أقصى عدد للتأجيل",
-    idleMinutes: "بعيد بعد (بالدقائق)",
+    idleMinutes: "حد الخمول (بالدقائق)",
     minutesHint: "يُسمح بالكسور، مثلًا 0.5 = 30 ثانية",
     idleHint: "عدم الإدخال طوال هذه المدة يُعدّ غيابًا: لا يُحسب وقت عمل، والغياب بطول استراحة كاملة يُحسب استراحة. 0 = إيقاف",
+    idleLock: "قفل تلقائي",
+    idleLockHint: "عندما تُعدّ بعيدًا يظهر تنبيه على كل شاشة، وتُقفل الشاشة إن لم يُنقر عليه خلال 30 ثانية. غير متاح عندما يكون الحد صفرًا",
     fixedBreaks: "الاستراحات الثابتة",
     fixedBreakNames: { work_end: "نهاية الدوام", lunch: "الغداء", sleep: "النوم" },
     fixedBreakName: "الاسم",
@@ -737,9 +750,11 @@ const settings: Record<UiLang, SettingsStrings> = {
     restMinutes: "Durée de pause (minutes)",
     postponeMinutes: "Durée d'un report (minutes)",
     maxPostpones: "Reports maximum",
-    idleMinutes: "Absent après (minutes)",
+    idleMinutes: "Seuil d'inactivité (minutes)",
     minutesHint: "Décimales acceptées, ex. 0.5 = 30 secondes",
     idleHint: "Sans activité pendant ce temps, vous êtes considéré absent : ce temps ne compte pas comme travail, et une absence aussi longue qu'une pause compte comme une pause. 0 = désactivé",
+    idleLock: "Verrouillage automatique",
+    idleLockHint: "Quand vous êtes considéré absent, un avis s'affiche sur chaque écran, et l'écran se verrouille sans clic dans les 30 secondes. Indisponible si le seuil vaut 0",
     fixedBreaks: "Pauses fixes",
     fixedBreakNames: { work_end: "Fin de journée", lunch: "Déjeuner", sleep: "Coucher" },
     fixedBreakName: "Nom",
@@ -817,6 +832,8 @@ const settings: Record<UiLang, SettingsStrings> = {
     idleMinutes: "দূরে ধরা হবে (মিনিট পরে)",
     minutesHint: "দশমিক লেখা যায়, যেমন 0.5 = 30 সেকেন্ড",
     idleHint: "এতক্ষণ কোনো ইনপুট না থাকলে আপনাকে দূরে ধরা হবে: সেই সময় কাজ হিসেবে গোনা হবে না, আর পুরো বিরতির সমান সময় দূরে থাকলে বিরতি ধরা হবে। 0 = বন্ধ",
+    idleLock: "স্বয়ংক্রিয় লক",
+    idleLockHint: "দূরে ধরা হলে প্রতিটি স্ক্রিনে একটি বার্তা দেখায়, 30 সেকেন্ডের মধ্যে ক্লিক না করলে স্ক্রিন লক হয়ে যায়। মান 0 হলে পাওয়া যাবে না",
     fixedBreaks: "নির্দিষ্ট বিরতি",
     fixedBreakNames: { work_end: "দিনের শেষ", lunch: "দুপুরের খাবার", sleep: "ঘুম" },
     fixedBreakName: "নাম",
@@ -891,9 +908,11 @@ const settings: Record<UiLang, SettingsStrings> = {
     restMinutes: "Duração da pausa (minutos)",
     postponeMinutes: "Duração do adiamento (minutos)",
     maxPostpones: "Máximo de adiamentos",
-    idleMinutes: "Ausente após (minutos)",
+    idleMinutes: "Limite de inatividade (minutos)",
     minutesHint: "Aceita decimais, ex.: 0.5 = 30 segundos",
     idleHint: "Sem atividade por esse tempo, você conta como ausente: não conta como trabalho, e ficar ausente por uma pausa inteira conta como pausa. 0 = desativado",
+    idleLock: "Bloqueio automático",
+    idleLockHint: "Quando você conta como ausente, aparece um aviso em cada tela, e ela é bloqueada se não houver clique em 30 segundos. Indisponível se o limite for 0",
     fixedBreaks: "Pausas fixas",
     fixedBreakNames: { work_end: "Fim do expediente", lunch: "Almoço", sleep: "Dormir" },
     fixedBreakName: "Nome",
@@ -968,9 +987,11 @@ const settings: Record<UiLang, SettingsStrings> = {
     restMinutes: "Pausendauer (Minuten)",
     postponeMinutes: "Aufschubdauer (Minuten)",
     maxPostpones: "Max. Aufschübe",
-    idleMinutes: "Abwesend nach (Minuten)",
+    idleMinutes: "Inaktivitätsschwelle (Minuten)",
     minutesHint: "Dezimalwerte erlaubt, z. B. 0.5 = 30 Sekunden",
     idleHint: "So lange ohne Eingabe gilt als abwesend: Diese Zeit zählt nicht als Arbeit, und so lange weg wie eine Pause zählt als Pause. 0 = aus",
+    idleLock: "Automatisch sperren",
+    idleLockHint: "Sobald Sie als abwesend gelten, erscheint auf jedem Bildschirm ein Hinweis; ohne Klick innerhalb von 30 Sekunden wird der Bildschirm gesperrt. Nicht verfügbar, wenn die Schwelle 0 ist",
     fixedBreaks: "Feste Pausen",
     fixedBreakNames: { work_end: "Feierabend", lunch: "Mittagspause", sleep: "Schlafenszeit" },
     fixedBreakName: "Name",
@@ -1049,6 +1070,8 @@ const settings: Record<UiLang, SettingsStrings> = {
     idleMinutes: "離席とみなすまで（分）",
     minutesHint: "小数も使えます（例：0.5 は 30 秒）",
     idleHint: "この時間操作がなければ離席とみなし、作業時間に数えません。休憩時間分離席したら休憩済みとみなします。0 で無効",
+    idleLock: "自動ロック",
+    idleLockHint: "離席とみなされると各画面に通知が表示され、30 秒以内にクリックしなければ画面をロックします。0 のときは使えません",
     fixedBreaks: "固定の休憩",
     fixedBreakNames: { work_end: "終業", lunch: "昼休み", sleep: "就寝" },
     fixedBreakName: "名前",
@@ -1123,9 +1146,11 @@ const settings: Record<UiLang, SettingsStrings> = {
     restMinutes: "Durata della pausa (minuti)",
     postponeMinutes: "Durata del rinvio (minuti)",
     maxPostpones: "Rinvii massimi",
-    idleMinutes: "Assente dopo (minuti)",
+    idleMinutes: "Soglia di inattività (minuti)",
     minutesHint: "Sono ammessi decimali, es. 0.5 = 30 secondi",
     idleHint: "Senza attività per questo tempo risulti assente: non conta come lavoro, e un'assenza lunga quanto una pausa conta come pausa. 0 = disattivato",
+    idleLock: "Blocco automatico",
+    idleLockHint: "Quando risulti assente compare un avviso su ogni schermo, e lo schermo si blocca se non lo clicchi entro 30 secondi. Non disponibile se la soglia è 0",
     fixedBreaks: "Pause fisse",
     fixedBreakNames: { work_end: "Fine giornata", lunch: "Pranzo", sleep: "Dormire" },
     fixedBreakName: "Nome",
@@ -1203,6 +1228,8 @@ const settings: Record<UiLang, SettingsStrings> = {
     idleMinutes: "자리 비움 판정(분)",
     minutesHint: "소수도 입력할 수 있습니다(예: 0.5 = 30초)",
     idleHint: "이 시간 동안 입력이 없으면 자리 비움으로 보고 작업 시간에 넣지 않습니다. 휴식 시간만큼 비우면 휴식한 것으로 봅니다. 0 = 끄기",
+    idleLock: "자동 잠금",
+    idleLockHint: "자리 비움으로 판정되면 모든 화면에 알림이 뜨고, 30초 안에 클릭하지 않으면 화면을 잠급니다. 0이면 사용할 수 없습니다",
     fixedBreaks: "고정 휴식",
     fixedBreakNames: { work_end: "퇴근", lunch: "점심", sleep: "취침" },
     fixedBreakName: "이름",
@@ -1280,6 +1307,8 @@ const settings: Record<UiLang, SettingsStrings> = {
     idleMinutes: "Dianggap pergi setelah (menit)",
     minutesHint: "Boleh desimal, mis. 0.5 = 30 detik",
     idleHint: "Tanpa aktivitas selama ini dianggap pergi: waktunya tidak dihitung kerja, dan pergi selama satu istirahat penuh dihitung istirahat. 0 = mati",
+    idleLock: "Kunci otomatis",
+    idleLockHint: "Saat Anda dianggap pergi, pemberitahuan muncul di setiap layar, dan layar dikunci jika tidak diklik dalam 30 detik. Tidak tersedia jika batasnya 0",
     fixedBreaks: "Istirahat tetap",
     fixedBreakNames: { work_end: "Akhir jam kerja", lunch: "Makan siang", sleep: "Tidur" },
     fixedBreakName: "Nama",
@@ -1528,4 +1557,291 @@ const about: Record<UiLang, AboutStrings> = {
 
 export function aboutStrings(lang: UiLang): AboutStrings {
   return about[lang] ?? about.en;
+}
+
+// Away-lock prompt (src/routes/lock-prompt/+page.svelte)
+export interface LockPromptStrings {
+  title: string;
+  message: (secs: number) => string;
+  cancel: string;
+  lockNow: string;
+  // Where to turn the feature off; uses the labels of SettingsStrings.title, timing and idleLock
+  hint: string;
+}
+
+const lockPrompt: Record<UiLang, LockPromptStrings> = {
+  zh: {
+    title: "即将锁屏",
+    message: (secs) => `检测到你已离开电脑，${secs} 秒后自动锁屏`,
+    cancel: "我还在，取消",
+    lockNow: "立即锁屏",
+    hint: "可在“设置 › 时间 › 离开判定”中关闭自动锁屏或修改判定时长",
+  },
+  en: {
+    title: "Locking soon",
+    message: (secs) => `You seem to be away. The screen locks in ${secs} s`,
+    cancel: "I'm here, cancel",
+    lockNow: "Lock now",
+    hint: "You can turn off auto-lock or change the threshold in Settings › Timing › Idle threshold",
+  },
+  hi: {
+    title: "स्क्रीन जल्द लॉक होगी",
+    message: (secs) => `लगता है आप दूर हैं। ${secs} सेकंड में स्क्रीन लॉक हो जाएगी`,
+    cancel: "मैं यहीं हूँ, रद्द करें",
+    lockNow: "अभी लॉक करें",
+    hint: "सेटिंग्स › समय › दूर मानें में आप अपने आप लॉक बंद कर सकते हैं या समय सीमा बदल सकते हैं",
+  },
+  es: {
+    title: "Bloqueo inminente",
+    message: (secs) => `Parece que no estás. La pantalla se bloqueará en ${secs} s`,
+    cancel: "Estoy aquí, cancelar",
+    lockNow: "Bloquear ahora",
+    hint: "Puedes desactivar el bloqueo automático o cambiar el umbral en Ajustes › Tiempos › Umbral de inactividad",
+  },
+  ar: {
+    title: "ستُقفل الشاشة قريبًا",
+    message: (secs) => `يبدو أنك بعيد. ستُقفل الشاشة بعد ${secs} ث`,
+    cancel: "أنا هنا، إلغاء",
+    lockNow: "اقفل الآن",
+    hint: "يمكنك إيقاف القفل التلقائي أو تغيير المدة من الإعدادات › التوقيت › حد الخمول",
+  },
+  fr: {
+    title: "Verrouillage imminent",
+    message: (secs) => `Vous semblez absent. L'écran se verrouille dans ${secs} s`,
+    cancel: "Je suis là, annuler",
+    lockNow: "Verrouiller maintenant",
+    hint: "Vous pouvez désactiver le verrouillage automatique ou modifier le seuil dans Paramètres › Durées › Seuil d'inactivité",
+  },
+  bn: {
+    title: "শীঘ্রই স্ক্রিন লক হবে",
+    message: (secs) => `মনে হচ্ছে আপনি দূরে আছেন। ${secs} সেকেন্ডে স্ক্রিন লক হবে`,
+    cancel: "আমি আছি, বাতিল করুন",
+    lockNow: "এখনই লক করুন",
+    hint: "সেটিংস › সময় › দূরে ধরা হবে থেকে স্বয়ংক্রিয় লক বন্ধ করতে বা সময়সীমা বদলাতে পারেন",
+  },
+  pt: {
+    title: "Bloqueio em instantes",
+    message: (secs) => `Parece que você saiu. A tela será bloqueada em ${secs} s`,
+    cancel: "Estou aqui, cancelar",
+    lockNow: "Bloquear agora",
+    hint: "Você pode desativar o bloqueio automático ou alterar o limite em Configurações › Tempos › Limite de inatividade",
+  },
+  de: {
+    title: "Bildschirm wird gleich gesperrt",
+    message: (secs) => `Sie scheinen abwesend zu sein. Sperre in ${secs} s`,
+    cancel: "Bin da, abbrechen",
+    lockNow: "Jetzt sperren",
+    hint: "Unter Einstellungen › Zeiten › Inaktivitätsschwelle können Sie die automatische Sperre deaktivieren oder die Schwelle ändern",
+  },
+  ja: {
+    title: "まもなく画面をロックします",
+    message: (secs) => `離席しているようです。${secs} 秒後に画面をロックします`,
+    cancel: "います、キャンセル",
+    lockNow: "今すぐロック",
+    hint: "「設定 › 時間 › 離席とみなすまで」で自動ロックをオフにしたり、判定時間を変更したりできます",
+  },
+  it: {
+    title: "Blocco imminente",
+    message: (secs) => `Sembra che tu sia assente. Lo schermo si blocca tra ${secs} s`,
+    cancel: "Ci sono, annulla",
+    lockNow: "Blocca ora",
+    hint: "Puoi disattivare il blocco automatico o modificare la soglia in Impostazioni › Tempi › Soglia di inattività",
+  },
+  ko: {
+    title: "곧 화면을 잠급니다",
+    message: (secs) => `자리를 비우신 것 같아요. ${secs}초 후 화면을 잠급니다`,
+    cancel: "여기 있어요, 취소",
+    lockNow: "지금 잠그기",
+    hint: "설정 › 시간 › 자리 비움 판정에서 자동 잠금을 끄거나 판정 시간을 바꿀 수 있어요",
+  },
+  id: {
+    title: "Layar segera dikunci",
+    message: (secs) => `Sepertinya Anda sedang pergi. Layar dikunci dalam ${secs} dtk`,
+    cancel: "Saya di sini, batal",
+    lockNow: "Kunci sekarang",
+    hint: "Anda dapat menonaktifkan kunci otomatis atau mengubah durasinya di Pengaturan › Waktu › Dianggap pergi setelah",
+  },
+};
+
+export function lockPromptStrings(lang: UiLang): LockPromptStrings {
+  return lockPrompt[lang] ?? lockPrompt.en;
+}
+
+// Launch dialog (src/routes/already-running/+page.svelte): "started" when RestGuard is launched by hand, as otherwise
+// only a tray icon appears, and "already running" when it's launched again
+export interface AlreadyRunningStrings {
+  title: string;
+  startedTitle: string;
+  // Under startedTitle, before the tray hint
+  startedMessage: string;
+  // Where the tray icon is, by OS. Windows 11 hides new tray icons behind the ^ button by default
+  trayWindows: string;
+  trayMac: string;
+  trayOther: string;
+  ok: string;
+  openSettings: string;
+  // Replaces the tray hint during a break, when "Open settings" is disabled (as in the tray menu)
+  settingsLocked: string;
+}
+
+const alreadyRunning: Record<UiLang, AlreadyRunningStrings> = {
+  zh: {
+    title: "RestGuard 已在运行",
+    startedTitle: "RestGuard 正在后台运行",
+    startedMessage: "到休息时间时会提醒你。",
+    trayWindows: "图标在任务栏右下角的系统托盘里；如果没看到，点击 ^ 展开隐藏的图标。",
+    trayMac: "图标在屏幕顶部的菜单栏里。",
+    trayOther: "图标在系统托盘里。",
+    ok: "知道了",
+    openSettings: "打开设置",
+    settingsLocked: "休息期间不能打开设置",
+  },
+  en: {
+    title: "RestGuard is already running",
+    startedTitle: "RestGuard is running in the background",
+    startedMessage: "It will remind you when it's time for a break.",
+    trayWindows:
+      "Its icon is in the system tray at the bottom right of the taskbar. Don't see it? Click ^ to show hidden icons.",
+    trayMac: "Its icon is in the menu bar at the top of the screen.",
+    trayOther: "Its icon is in the system tray.",
+    ok: "OK",
+    openSettings: "Open settings",
+    settingsLocked: "Settings can't be opened during a break",
+  },
+  hi: {
+    title: "RestGuard पहले से चल रहा है",
+    startedTitle: "RestGuard बैकग्राउंड में चल रहा है",
+    startedMessage: "ब्रेक का समय होने पर यह आपको याद दिलाएगा।",
+    trayWindows:
+      "इसका आइकन टास्कबार के नीचे दाईं ओर सिस्टम ट्रे में है। नहीं दिख रहा? छिपे हुए आइकन दिखाने के लिए ^ पर क्लिक करें।",
+    trayMac: "इसका आइकन स्क्रीन के ऊपर मेनू बार में है।",
+    trayOther: "इसका आइकन सिस्टम ट्रे में है।",
+    ok: "ठीक है",
+    openSettings: "सेटिंग्स खोलें",
+    settingsLocked: "ब्रेक के दौरान सेटिंग्स नहीं खोली जा सकतीं",
+  },
+  es: {
+    title: "RestGuard ya se está ejecutando",
+    startedTitle: "RestGuard se está ejecutando en segundo plano",
+    startedMessage: "Te avisará cuando sea hora de descansar.",
+    trayWindows:
+      "Su icono está en la bandeja del sistema, abajo a la derecha de la barra de tareas. ¿No lo ves? Haz clic en ^ para mostrar los iconos ocultos.",
+    trayMac: "Su icono está en la barra de menús, en la parte superior de la pantalla.",
+    trayOther: "Su icono está en la bandeja del sistema.",
+    ok: "Aceptar",
+    openSettings: "Abrir ajustes",
+    settingsLocked: "No se pueden abrir los ajustes durante un descanso",
+  },
+  ar: {
+    title: "RestGuard قيد التشغيل بالفعل",
+    startedTitle: "RestGuard يعمل في الخلفية",
+    startedMessage: "سيذكّرك عندما يحين وقت الاستراحة.",
+    // No left or right: the taskbar is mirrored in Arabic Windows
+    trayWindows: "أيقونته في علبة النظام على شريط المهام. لا تراها؟ انقر على ^ لإظهار الأيقونات المخفية.",
+    trayMac: "أيقونته في شريط القوائم أعلى الشاشة.",
+    trayOther: "أيقونته في علبة النظام.",
+    ok: "حسنًا",
+    openSettings: "فتح الإعدادات",
+    settingsLocked: "لا يمكن فتح الإعدادات أثناء الاستراحة",
+  },
+  fr: {
+    title: "RestGuard est déjà en cours d'exécution",
+    startedTitle: "RestGuard fonctionne en arrière-plan",
+    startedMessage: "Il vous préviendra quand ce sera l'heure de faire une pause.",
+    trayWindows:
+      "Son icône se trouve dans la zone de notification, en bas à droite de la barre des tâches. Vous ne la voyez pas ? Cliquez sur ^ pour afficher les icônes cachées.",
+    trayMac: "Son icône se trouve dans la barre des menus, en haut de l'écran.",
+    trayOther: "Son icône se trouve dans la zone de notification.",
+    ok: "OK",
+    openSettings: "Ouvrir les paramètres",
+    settingsLocked: "Impossible d'ouvrir les paramètres pendant une pause",
+  },
+  bn: {
+    title: "RestGuard ইতিমধ্যে চলছে",
+    startedTitle: "RestGuard ব্যাকগ্রাউন্ডে চলছে",
+    startedMessage: "বিরতির সময় হলে এটি আপনাকে মনে করিয়ে দেবে।",
+    trayWindows:
+      "এর আইকন টাস্কবারের নিচে ডান দিকে সিস্টেম ট্রেতে আছে। দেখতে পাচ্ছেন না? লুকানো আইকন দেখাতে ^ ক্লিক করুন।",
+    trayMac: "এর আইকন স্ক্রিনের উপরে মেনু বারে আছে।",
+    trayOther: "এর আইকন সিস্টেম ট্রেতে আছে।",
+    ok: "ঠিক আছে",
+    openSettings: "সেটিংস খুলুন",
+    settingsLocked: "বিরতির সময় সেটিংস খোলা যাবে না",
+  },
+  pt: {
+    title: "O RestGuard já está em execução",
+    startedTitle: "O RestGuard está em execução em segundo plano",
+    startedMessage: "Ele vai avisar quando for hora de uma pausa.",
+    trayWindows:
+      "O ícone fica na bandeja do sistema, no canto inferior direito da barra de tarefas. Não está vendo? Clique em ^ para mostrar os ícones ocultos.",
+    trayMac: "O ícone fica na barra de menus, no topo da tela.",
+    trayOther: "O ícone fica na bandeja do sistema.",
+    ok: "OK",
+    openSettings: "Abrir configurações",
+    settingsLocked: "Não é possível abrir as configurações durante uma pausa",
+  },
+  de: {
+    title: "RestGuard läuft bereits",
+    startedTitle: "RestGuard läuft im Hintergrund",
+    startedMessage: "Es erinnert Sie, wenn es Zeit für eine Pause ist.",
+    trayWindows:
+      "Das Symbol befindet sich im Infobereich unten rechts in der Taskleiste. Nicht zu sehen? Klicken Sie auf ^, um ausgeblendete Symbole anzuzeigen.",
+    trayMac: "Das Symbol befindet sich in der Menüleiste oben auf dem Bildschirm.",
+    trayOther: "Das Symbol befindet sich im Infobereich der Taskleiste.",
+    ok: "OK",
+    openSettings: "Einstellungen öffnen",
+    settingsLocked: "Während einer Pause können die Einstellungen nicht geöffnet werden",
+  },
+  ja: {
+    title: "RestGuard はすでに実行中です",
+    startedTitle: "RestGuard はバックグラウンドで実行中です",
+    startedMessage: "休憩の時間になるとお知らせします。",
+    trayWindows:
+      "アイコンはタスクバー右下のシステムトレイにあります。見当たらない場合は ^ をクリックして、隠れているアイコンを表示してください。",
+    trayMac: "アイコンは画面上部のメニューバーにあります。",
+    trayOther: "アイコンはシステムトレイにあります。",
+    ok: "OK",
+    openSettings: "設定を開く",
+    settingsLocked: "休憩中は設定を開けません",
+  },
+  it: {
+    title: "RestGuard è già in esecuzione",
+    startedTitle: "RestGuard è in esecuzione in background",
+    startedMessage: "Ti avviserà quando sarà ora di fare una pausa.",
+    trayWindows:
+      "L'icona si trova nell'area di notifica, in basso a destra sulla barra delle applicazioni. Non la vedi? Fai clic su ^ per mostrare le icone nascoste.",
+    trayMac: "L'icona si trova nella barra dei menu, in alto sullo schermo.",
+    trayOther: "L'icona si trova nell'area di notifica.",
+    ok: "OK",
+    openSettings: "Apri impostazioni",
+    settingsLocked: "Non puoi aprire le impostazioni durante una pausa",
+  },
+  ko: {
+    title: "RestGuard가 이미 실행 중입니다",
+    startedTitle: "RestGuard가 백그라운드에서 실행 중입니다",
+    startedMessage: "휴식할 시간이 되면 알려 드립니다.",
+    trayWindows:
+      "아이콘은 작업 표시줄 오른쪽 아래의 시스템 트레이에 있습니다. 보이지 않으면 ^를 클릭해 숨겨진 아이콘을 표시하세요.",
+    trayMac: "아이콘은 화면 상단의 메뉴 막대에 있습니다.",
+    trayOther: "아이콘은 시스템 트레이에 있습니다.",
+    ok: "확인",
+    openSettings: "설정 열기",
+    settingsLocked: "휴식 중에는 설정을 열 수 없습니다",
+  },
+  id: {
+    title: "RestGuard sudah berjalan",
+    startedTitle: "RestGuard berjalan di latar belakang",
+    startedMessage: "RestGuard akan mengingatkan Anda saat waktunya istirahat.",
+    trayWindows:
+      "Ikonnya ada di baki sistem, di kanan bawah bilah tugas. Tidak terlihat? Klik ^ untuk menampilkan ikon tersembunyi.",
+    trayMac: "Ikonnya ada di bilah menu di bagian atas layar.",
+    trayOther: "Ikonnya ada di baki sistem.",
+    ok: "OK",
+    openSettings: "Buka pengaturan",
+    settingsLocked: "Pengaturan tidak bisa dibuka saat istirahat",
+  },
+};
+
+export function alreadyRunningStrings(lang: UiLang): AlreadyRunningStrings {
+  return alreadyRunning[lang] ?? alreadyRunning.en;
 }

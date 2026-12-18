@@ -1,4 +1,6 @@
 mod about;
+mod already_running;
+mod away_lock;
 mod bypass;
 mod config;
 mod i18n;
@@ -33,6 +35,8 @@ const SHRINK_EVENT: &str = "overlay:shrunk";
 const AUTOSTART_EVENT: &str = "autostart:changed";
 /// Payload is the new config; matches CONFIG_EVENT in src/lib/config.ts
 const CONFIG_EVENT: &str = "config:changed";
+/// Passed by the autostart entry, so a launch at login doesn't show the "started" dialog (see already_running)
+const AUTOSTART_ARG: &str = "--autostart";
 /// Total time the overlay may stay shrunk per break; then it restores itself and can't be shrunk again,
 /// so urgent mode can't be used to sit out the whole break
 const URGENT_LIMIT: Duration = Duration::from_secs(2 * 60);
@@ -286,6 +290,59 @@ fn shrink_overlays(app: &AppHandle, shrunk: bool) {
     let _ = app.emit(SHRINK_EVENT, shrunk);
 }
 
+/// Seconds left before the away-lock prompt locks the screen; None when it isn't showing
+#[tauri::command]
+fn lock_prompt_left() -> Option<u64> {
+    away_lock::left_secs()
+}
+
+/// "Cancel" on the away-lock prompt
+#[tauri::command]
+fn cancel_lock_prompt(app: AppHandle) {
+    away_lock::cancel(&app);
+}
+
+/// "Lock now" on the away-lock prompt
+#[tauri::command]
+fn lock_prompt_now(app: AppHandle) {
+    away_lock::lock_now(&app);
+}
+
+/// The away-lock prompt's content needs `height` logical pixels; grows that prompt to fit
+#[tauri::command]
+fn fit_lock_prompt(window: tauri::WebviewWindow, height: f64) {
+    away_lock::fit(&window, height);
+}
+
+/// Which message the already-running dialog shows, asked for when it loads
+#[tauri::command]
+fn already_running_kind() -> already_running::Kind {
+    already_running::kind()
+}
+
+/// "OK" on the already-running dialog, or Esc
+#[tauri::command]
+fn close_already_running(app: AppHandle) {
+    already_running::close(&app);
+}
+
+/// "Open settings" on the already-running dialog. Refused during a break, like the tray's "Settings…"
+#[tauri::command]
+fn already_running_settings(app: AppHandle) -> Result<(), String> {
+    if get_state(app.clone()).phase != Phase::Working {
+        return Err("Not allowed in the current state".into());
+    }
+    already_running::close(&app);
+    open_settings(&app);
+    Ok(())
+}
+
+/// The already-running dialog's content needs `height` logical pixels; grows the dialog to fit
+#[tauri::command]
+fn fit_already_running(window: tauri::WebviewWindow, height: f64) {
+    already_running::fit(&window, height);
+}
+
 /// Dev builds only: pressing Esc on the overlay ends the break immediately, for debugging
 #[tauri::command]
 fn dev_skip_rest(app: AppHandle) -> Result<(), String> {
@@ -473,6 +530,15 @@ fn spawn_ticker(app: AppHandle) {
         if overlay::is_shrunk() && overlay::urgent_left(URGENT_LIMIT).is_zero() {
             shrink_overlays(&app, false);
         }
+        {
+            let cfg = app.state::<AppState>().config.lock().unwrap().clone();
+            let away = cfg.idle().zip(idle).is_some_and(|(threshold, idle)| idle >= threshold);
+            let watch = cfg.idle_lock() && snap.phase == Phase::Working;
+            // Listening to a meeting without touching the computer looks like being away.
+            // Only check when a prompt is about to open or already showing
+            let meeting = watch && (away || away_lock::left_secs().is_some()) && bypass::in_meeting();
+            away_lock::tick(&app, watch && !meeting, away);
+        }
         if snap.phase != Phase::Resting {
             locked = false;
         } else if !locked && !overlay::is_shrunk() {
@@ -486,6 +552,15 @@ fn spawn_ticker(app: AppHandle) {
         }
         broadcast(&app, &snap);
     });
+}
+
+/// Whether this launch is autostart's at login rather than the user's
+fn launched_by_autostart() -> bool {
+    #[cfg(windows)]
+    if msix::is_packaged() {
+        return msix::launched_by_startup_task();
+    }
+    std::env::args().skip(1).any(|a| a == AUTOSTART_ARG)
 }
 
 /// The single-instance plugin makes a second launch exit silently; say why on the console before that happens.
@@ -505,22 +580,6 @@ fn warn_if_already_running(identifier: &str) {
         "WARNING: another RestGuard ({identifier}) is already running, so this instance will exit. \
          Quit the other one from its tray menu first."
     );
-}
-
-/// Run by the running instance when RestGuard is launched again. Non-blocking, and at most one dialog at a time,
-/// so repeated launches don't stack dialogs up.
-fn show_already_running(app: &AppHandle) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-    static SHOWING: AtomicBool = AtomicBool::new(false);
-    if SHOWING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    app.dialog()
-        .message(i18n::t(&i18n::text::ALREADY_RUNNING))
-        .title("RestGuard")
-        .kind(MessageDialogKind::Info)
-        .show(|_| SHOWING.store(false, Ordering::SeqCst));
 }
 
 /// Probes the named mutex tauri-plugin-single-instance holds on Windows, so it also detects
@@ -576,9 +635,12 @@ pub fn run() {
         // Must be registered first: a second launch exits the new process immediately, and the running
         // instance shows a message so the user sees that RestGuard is already running
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_already_running(app);
+            already_running::show(app, already_running::Kind::AlreadyRunning);
         }))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARG]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         // The default macOS menu has Cmd+Q, which would quit the app during a break; setup installs an Edit-only menu instead
         .enable_macos_default_menu(false)
@@ -623,10 +685,24 @@ pub fn run() {
                 config_path,
             });
             tray::init(app.handle())?;
+            tray::refresh_autostart_entry(app.handle());
             spawn_ticker(app.handle().clone());
+            // Launched by hand, only a tray icon would appear: say RestGuard is running and where its icon is
+            if !launched_by_autostart() {
+                already_running::show(app.handle(), already_running::Kind::Started);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Closing an away-lock prompt (e.g. Alt+F4) counts as cancelling it
+            if away_lock::is_prompt(window.label()) {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    let app = window.app_handle().clone();
+                    thread::spawn(move || away_lock::cancel(&app));
+                }
+                return;
+            }
             if !overlay::is_overlay(window.label()) {
                 return;
             }
@@ -658,6 +734,7 @@ pub fn run() {
             test_phone_notify,
             pick_sound_file,
             get_autostart,
+            already_running_kind,
             set_autostart,
             get_about,
             open_link,
@@ -667,6 +744,13 @@ pub fn run() {
             keep_using,
             dismiss_break,
             set_overlay_shrunk,
+            lock_prompt_left,
+            cancel_lock_prompt,
+            lock_prompt_now,
+            fit_lock_prompt,
+            close_already_running,
+            already_running_settings,
+            fit_already_running,
             dev_skip_rest
         ])
         .build(context)
